@@ -58,3 +58,5 @@ In this repository that means:
 - `.asf.yaml` drives Infra's repository settings (merge buttons, branch protection, notifications); change it
   only when the task is about that, and say so in the PR.
 - `CHANGELOG.md` is written by `changelog.yml`, never by hand.
+- `agent-instructions.yml` runs `.agents/sync-adapters.sh --check` when `AGENTS.md`, `.agents/` or a generated
+  copy changes.
