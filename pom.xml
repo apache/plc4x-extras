@@ -244,6 +244,10 @@
             <!-- Stuff the UI build has -->
             <exclude>**/project/node/**</exclude>
             <exclude>**/derby.log</exclude>
+
+            <!-- Agent instructions, as in the main repository (CLAUDE.md is a single "@AGENTS.md" import line) -->
+            <exclude>AGENTS.md</exclude>
+            <exclude>CLAUDE.md</exclude>
           </excludes>
         </configuration>
       </plugin>
