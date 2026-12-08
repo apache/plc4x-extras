@@ -107,6 +107,7 @@ github:
               - context: go-gate
               - context: c-gate
               - context: dotnet-gate
+              - context: protected-files
 
 notifications:
   commits: commits@plc4x.apache.org

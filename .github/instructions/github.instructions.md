@@ -62,7 +62,9 @@ In this repository that means:
   only; the macOS/Windows matrix runs on push to `develop`, and the test-report workflows only report push runs.
   The .NET tools have their own workflows.
 - `.asf.yaml` drives Infra's repository settings (merge buttons, branch protection, notifications); change it
-  only when the task is about that, and say so in the PR.
+  only when the task is about that, and say so in the PR. `protected-files.yml` is a required check that fails a
+  pull request from a non-committer that touches `.asf.yaml` or `.github/`; `.github/CODEOWNERS` requires a
+  committer's review for those paths.
 - `CHANGELOG.md` is written by `changelog.yml`, never by hand.
 - `agent-instructions.yml` runs `.agents/sync-adapters.sh --check` when `AGENTS.md`, `.agents/` or a generated
   copy changes.
