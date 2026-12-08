@@ -53,8 +53,11 @@ In this repository that means:
 
 ## Also
 
-- The language workflows (`java-`, `go-`, `c-platform.yml`) build with `-P with-<lang> install` and run only for
-  their `paths:`; the .NET tools have their own workflows.
+- The language workflows (`java-`, `go-`, `c-platform.yml`) build with `-P with-<lang> install`. Each pull-request run
+  starts with a `changes` job that matches the changed files against the former `paths:` list (kept as `PATTERNS`
+  in that job; `push` keeps its `paths:`) and skips the build when none match. A `<lang>-gate` job always reports
+  and is what `.asf.yaml` requires (`required_status_checks`), so auto-merge waits for CI; a new platform workflow
+  gets the same `changes` + gate jobs and its gate is added to the ruleset. The .NET tools have their own workflows.
 - `.asf.yaml` drives Infra's repository settings (merge buttons, branch protection, notifications); change it
   only when the task is about that, and say so in the PR.
 - `CHANGELOG.md` is written by `changelog.yml`, never by hand.
