@@ -174,7 +174,7 @@ public class Plc4xListenerDispatcher implements Runnable {
         while (running) {
             try {
                 PlcSubscriptionEvent event = queuedEvents.poll(timeout, TimeUnit.MILLISECONDS);
-                if (connection == null || !connection.isConnected();) {
+                if (connection == null || !connection.isConnected()) {
                     logger.warn("Connection to PLC lost, closing the subscription to reconnect");
                     close();
                 } else if (event != null) {

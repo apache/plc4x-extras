@@ -55,13 +55,18 @@ public class Plc4xListenerDispatcher implements Runnable {
     }
 
     public Plc4xListenerDispatcher(Long timeout, Plc4xSubscriptionType subscriptionType, Long cyclingPollingInterval, ComponentLog logger, final BlockingQueue<PlcSubscriptionEvent> events) {
+        this(timeout, subscriptionType, cyclingPollingInterval, logger, events, new DefaultPlcDriverManager());
+    }
+
+    Plc4xListenerDispatcher(Long timeout, Plc4xSubscriptionType subscriptionType, Long cyclingPollingInterval, ComponentLog logger,
+                            final BlockingQueue<PlcSubscriptionEvent> events, PlcConnectionFactory connectionFactory) {
         this.timeout = timeout;
         this.subscriptionType = subscriptionType;
         this.cyclingPollingInterval = cyclingPollingInterval;
         this.logger = logger;
         this.events = events;
         this.queuedEvents = new LinkedBlockingQueue<>();
-        this.connectionFactory = new DefaultPlcDriverManager();
+        this.connectionFactory = connectionFactory;
     }
 
     /**
@@ -170,7 +175,7 @@ public class Plc4xListenerDispatcher implements Runnable {
         while (running) {
             try {
                 PlcSubscriptionEvent event = queuedEvents.poll(timeout, TimeUnit.MILLISECONDS);
-                if (connection == null || !connection.isConnected();) {
+                if (connection == null || !connection.isConnected()) {
                     logger.warn("Connection to PLC lost, closing the subscription to reconnect");
                     close();
                 } else if (event != null) {
