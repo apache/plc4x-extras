@@ -23,7 +23,7 @@ layout and initial values in the PLC4Net historical hardware report. Other
 devices or values will produce failures even if communication works.
 
 The tool builds against a separate apache/plc4x checkout at commit
-`1980c1b6b29625159db0d1315b385c3f4fa32aff`. Set `PLC4X_SOURCE_ROOT` to that
+`052432e535ab09ec2087cd4bcf104b19b20d82ad`. Set `PLC4X_SOURCE_ROOT` to that
 checkout's absolute path, or pass `-p:Plc4xSourceRoot=<path>` to dotnet.
 With the .NET 8 SDK or a compatible newer SDK:
 

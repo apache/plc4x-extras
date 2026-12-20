@@ -102,7 +102,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: apache/plc4x
-          ref: 1980c1b6b29625159db0d1315b385c3f4fa32aff
+          ref: 052432e535ab09ec2087cd4bcf104b19b20d82ad
           path: .deps/plc4x
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
@@ -115,3 +115,7 @@ jobs:
         run: dotnet build plc4net/tools/modbus-verify/modbus-verify.csproj --configuration Release
       - name: Test the CLI with a local Modbus TCP peer
         run: python plc4net/tools/modbus-verify/test_cli.py
+      - name: Build the getting started example
+        run: dotnet build plc4net/examples/getting-started/getting-started.csproj --configuration Release
+      - name: Test the getting started example against loopback peers
+        run: python plc4net/examples/getting-started/test_example.py

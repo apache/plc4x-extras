@@ -27,7 +27,7 @@ Use `--help` for the supported arguments and serial settings.
 
 The tool currently builds against a PLC4X source checkout, rather than
 published plc4net packages. CI uses commit
-`1980c1b6b29625159db0d1315b385c3f4fa32aff` from `apache/plc4x`; using another
+`052432e535ab09ec2087cd4bcf104b19b20d82ad` from `apache/plc4x`; using another
 revision may require code changes. Clone that repository separately and check
 out the commit above, then set `PLC4X_SOURCE_ROOT` to its absolute path.
 Alternatively, pass `-p:Plc4xSourceRoot=<path>` to each `dotnet` command.
