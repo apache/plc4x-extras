@@ -145,6 +145,17 @@ namespace org.apache.plc4net.examples.getting.started
             {
                 // The client was closed.
             }
+            finally
+            {
+                // Release the client socket and drop it from the tracking
+                // list, whatever ended the connection (client went away,
+                // shutdown, or an error in the loop above).
+                lock (_clients)
+                {
+                    _clients.Remove(client);
+                }
+                client.Dispose();
+            }
         }
 
         private byte[] Respond(byte[] pdu)

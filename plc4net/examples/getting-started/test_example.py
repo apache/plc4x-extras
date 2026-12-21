@@ -17,9 +17,10 @@
 
 """Hardware-free tests for the getting started example.
 
-Both tests run the built program against a Modbus TCP peer on a loopback
-socket: the built-in C# device (no argument) and a scripted Python peer
-(connection string argument, the real-device path).
+The tests run the built program against Modbus TCP peers on loopback
+sockets: the built-in C# device (no argument) and a scripted Python peer
+(connection string argument, the real-device path). The scripted peer also
+fails the first read or write, covering the error exit paths.
 """
 
 import socket
@@ -57,7 +58,7 @@ class ScriptedPeer:
     """A one-connection Modbus TCP peer that answers the example's four
     requests and records the single write it receives."""
 
-    def __init__(self):
+    def __init__(self, fail_read=False, fail_write=False):
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.bind(("127.0.0.1", 0))
         self.server.listen(1)
@@ -68,6 +69,12 @@ class ScriptedPeer:
         self.registers = {11: 0x1234, 25: 0x4048, 26: 0xF5C3}
         self.coils = {}
         self.written = {}
+        self.disconnected = False
+        # When set, the peer answers the first read / write with a Modbus
+        # exception (illegal data address) so the example takes its
+        # read-failure / write-failure exit path.
+        self.fail_read = fail_read
+        self.fail_write = fail_write
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
 
@@ -78,6 +85,8 @@ class ScriptedPeer:
                 while True:
                     header = self._recv_exact(conn, 7)
                     if not header:
+                        # Empty read: the client closed the connection (EOF).
+                        self.disconnected = True
                         return
                     length = struct.unpack(">H", header[4:6])[0]
                     pdu = self._recv_exact(conn, length - 1)
@@ -90,6 +99,12 @@ class ScriptedPeer:
 
     def _respond(self, pdu):
         function = pdu[0]
+        if self.fail_read and function in (0x01, 0x02, 0x03, 0x04):
+            self.fail_read = False
+            return bytes([function | 0x80, 0x02])  # illegal data address
+        if self.fail_write and function in (0x05, 0x06):
+            self.fail_write = False
+            return bytes([function | 0x80, 0x02])  # illegal data address
         if function in (0x03, 0x04):
             address, quantity = struct.unpack(">HH", pdu[1:5])
             values = [self.registers.get(address + i, 0) for i in range(quantity)]
@@ -140,6 +155,47 @@ class ConnectionStringTests(unittest.TestCase):
         self.assertIn("Disconnected", result.stdout)
         # The write reached the device: holding register 12 (wire 11) = 17.
         self.assertEqual({11: 17}, peer.written)
+
+    def test_closes_the_connection_before_exiting(self):
+        # The peer must see the disconnect (EOF). run_example() only returns
+        # once the process is gone, and close() joins the peer thread, so the
+        # flag is settled before the assertion. "Disconnected" is printed in a
+        # finally block of the program, i.e. after the connection was
+        # released and before the process exits.
+        peer = ScriptedPeer()
+        try:
+            result = run_example(f"modbus-tcp://127.0.0.1:{peer.port}")
+        finally:
+            peer.close()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Disconnected", result.stdout)
+        self.assertTrue(peer.disconnected)
+
+    def test_closes_the_connection_when_the_read_fails(self):
+        # Regression: the read-failure return used to bypass
+        # connection.Close(); the peer must see the disconnect (EOF) and the
+        # program must print "Disconnected" (finally block) before it exits.
+        peer = ScriptedPeer(fail_read=True)
+        try:
+            result = run_example(f"modbus-tcp://127.0.0.1:{peer.port}")
+        finally:
+            peer.close()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Read of", result.stderr)
+        self.assertIn("Disconnected", result.stdout)
+        self.assertTrue(peer.disconnected)
+
+    def test_closes_the_connection_when_the_write_fails(self):
+        # Regression: same as the read-failure test, for the write path.
+        peer = ScriptedPeer(fail_write=True)
+        try:
+            result = run_example(f"modbus-tcp://127.0.0.1:{peer.port}")
+        finally:
+            peer.close()
+        self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+        self.assertIn("Write of", result.stderr)
+        self.assertIn("Disconnected", result.stdout)
+        self.assertTrue(peer.disconnected)
 
 
 if __name__ == "__main__":

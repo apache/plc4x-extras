@@ -100,59 +100,76 @@ namespace org.apache.plc4net.examples.getting.started
             }
 
             Console.WriteLine($"Connected to {connectionString}");
-            try
+            // Release the connection on every exit path, not just success and
+            // unexpected exceptions: the read- and write-failure returns below
+            // would otherwise leave it open. Dispose() calls Close(), which is
+            // idempotent, so the explicit Close() below is safe as well.
+            using (connection)
             {
-                // 3. Build a read request and add one entry per tag. A tag is
-                //    the PLC4X address in the form `address:datatype`.
-                var tags = new[]
+                try
                 {
-                    (Name: "on", Address: "coil:8"),
-                    (Name: "count", Address: "holding-register:12:INT"),
-                    (Name: "pi", Address: "holding-register:26:REAL"),
-                };
-                var readBuilder = connection.ReadRequestBuilder!;
-                foreach (var tag in tags)
-                {
-                    readBuilder.AddTagAddress(tag.Name, tag.Address);
-                }
-
-                // 4. Execute the read request and wait for the response.
-                var readResponse = (DefaultPlcReadResponse)await readBuilder.Build().ExecuteAsync();
-
-                // 5. Check the per-tag response code and print the values.
-                foreach (var tag in tags)
-                {
-                    if (readResponse.GetResponseCode(tag.Name) != PlcResponseCode.Ok)
+                    // 3. Build a read request and add one entry per tag. A tag is
+                    //    the PLC4X address in the form `address:datatype`.
+                    var tags = new[]
                     {
-                        Console.Error.WriteLine($"Read of {tag.Address} failed");
+                        (Name: "on", Address: "coil:8"),
+                        (Name: "count", Address: "holding-register:12:INT"),
+                        (Name: "pi", Address: "holding-register:26:REAL"),
+                    };
+                    var readBuilder = connection.ReadRequestBuilder!;
+                    foreach (var tag in tags)
+                    {
+                        readBuilder.AddTagAddress(tag.Name, tag.Address);
+                    }
+
+                    // 4. Execute the read request and wait for the response.
+                    var readResponse = (DefaultPlcReadResponse)await readBuilder.Build().ExecuteAsync();
+
+                    // 5. Check the per-tag response code and print the values.
+                    foreach (var tag in tags)
+                    {
+                        if (readResponse.GetResponseCode(tag.Name) != PlcResponseCode.Ok)
+                        {
+                            Console.Error.WriteLine($"Read of {tag.Address} failed");
+                            return 1;
+                        }
+                        Console.WriteLine(
+                            $"  {tag.Name} = {Format(readResponse.GetValue(tag.Name)!)}  ({tag.Address})");
+                    }
+
+                    // 6. Write one value: build the write request, execute it,
+                    //    check the per-tag response code.
+                    var writeBuilder = connection.WriteRequestBuilder!;
+                    writeBuilder.AddTag("count", "holding-register:12:INT", (short)17);
+                    var writeResponse = (DefaultPlcWriteResponse)await writeBuilder.Build().ExecuteAsync();
+                    if (writeResponse.GetResponseCode("count") != PlcResponseCode.Ok)
+                    {
+                        Console.Error.WriteLine("Write of holding-register:12:INT failed");
                         return 1;
                     }
-                    Console.WriteLine(
-                        $"  {tag.Name} = {Format(readResponse.GetValue(tag.Name)!)}  ({tag.Address})");
-                }
+                    Console.WriteLine("  wrote count = 17  (holding-register:12:INT)");
 
-                // 6. Write one value: build the write request, execute it,
-                //    check the per-tag response code.
-                var writeBuilder = connection.WriteRequestBuilder!;
-                writeBuilder.AddTag("count", "holding-register:12:INT", (short)17);
-                var writeResponse = (DefaultPlcWriteResponse)await writeBuilder.Build().ExecuteAsync();
-                if (writeResponse.GetResponseCode("count") != PlcResponseCode.Ok)
+                    // 7. Disconnect and release the connection. The
+                    //    using-scope around this method does the same on
+                    //    every other exit path, so the connection is
+                    //    released no matter how the run ends.
+                    connection.Close();
+                    return 0;
+                }
+                catch (Exception ex)
                 {
-                    Console.Error.WriteLine("Write of holding-register:12:INT failed");
+                    // The using-scope above releases the connection; no need to
+                    // close it here again.
+                    Console.Error.WriteLine($"FAILED: {ex.Message}");
                     return 1;
                 }
-                Console.WriteLine("  wrote count = 17  (holding-register:12:INT)");
-
-                // 7. Disconnect and release the connection.
-                connection.Close();
-                Console.WriteLine("Disconnected");
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                connection.Close();
-                Console.Error.WriteLine($"FAILED: {ex.Message}");
-                return 1;
+                finally
+                {
+                    // Print on every exit path, so the output always shows
+                    // that the connection was released — including after a
+                    // read or write failure.
+                    Console.WriteLine("Disconnected");
+                }
             }
         }
 

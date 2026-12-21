@@ -20,7 +20,7 @@
 The C# quick start for Apache PLC4X: the full lifecycle of one Modbus TCP
 connection — register the driver, connect, read, write, disconnect. The same
 program is quoted in the
-[Getting Started with C#](https://plc4x.apache.org/pre-release/users/getting-started/plc4cs.html)
+[Getting Started with C#](https://plc4x.apache.org/plc4x/pre-release/users/getting-started/plc4cs.html)
 documentation page; this directory is the buildable, tested source of that
 code.
 
