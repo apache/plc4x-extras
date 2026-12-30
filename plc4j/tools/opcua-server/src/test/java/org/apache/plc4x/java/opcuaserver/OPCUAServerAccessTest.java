@@ -448,6 +448,14 @@ public class OPCUAServerAccessTest {
         }
     }
 
+    @Test
+    void failsToStartWhenTheBindAddressIsNotOfThisHost() throws Exception {
+        // 192.0.2.1 is reserved for documentation (TEST-NET-1), no host has it.
+        ExecutionException e = assertThrows(ExecutionException.class,
+            () -> RunningServer.start("foreign-bind", null, null, "192.0.2.1"));
+        assertTrue(e.getCause() instanceof IllegalStateException, "unexpected failure: " + e.getCause());
+    }
+
     private static void assertReadsServerState(EndpointDescription endpoint, IdentityProvider identity) throws Exception {
         OpcUaClient client = client(endpoint, identity);
         try {
@@ -573,7 +581,12 @@ public class OPCUAServerAccessTest {
             List<String> args = new ArrayList<>(List.of("-c", configFile.toString(), "-i", "-t"));
             args.addAll(List.of(extraArgs));
             OPCUAServer server = new OPCUAServer(args.toArray(new String[0]));
-            server.startup().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            try {
+                server.startup().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                server.shutdown().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                throw e;
+            }
             return new RunningServer(server, dir, port);
         }
 

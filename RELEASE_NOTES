@@ -49,6 +49,10 @@ Incompatible changes
 Bug Fixes
 ---------
 - OPC UA Server: Passwords are compared in constant time.
+- OPC UA Server: Startup fails when the endpoints cannot be
+  bound (an address that is not of this host, a port in use).
+  Before, the server logged a warning and ran without
+  listening.
 
 ==============================================================
 (Unreleased) Apache PLC4X Extras 1.0.0

@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import java.nio.file.Path;
 import java.nio.file.FileSystems;
@@ -215,7 +216,7 @@ public class OPCUAServer {
 
     public static void main(String[] args) throws Exception {
         OPCUAServer serverInit = new OPCUAServer(args);
-        serverInit.getServer().startup().get();
+        serverInit.startup().get();
         CompletableFuture<Void> future = new CompletableFuture<>();
         future.get();
     }
@@ -439,7 +440,15 @@ public class OPCUAServer {
     }
 
     public CompletableFuture<OpcUaServer> startup() {
-        return server.startup();
+        // Milo only logs a failed bind and starts anyway: a server that listens nowhere must not look started.
+        return server.startup().thenApply(started -> {
+            if (started.getStackServer().getBoundEndpoints().isEmpty()) {
+                throw new CompletionException(new IllegalStateException(
+                    "Unable to bind to " + config.getBindAddress() + ":" + config.getTcpPort()
+                        + ", check bindAddress (an address of this host, or 0.0.0.0 for all interfaces) and tcpPort"));
+            }
+            return started;
+        });
     }
 
     public CompletableFuture<OpcUaServer> shutdown() {
