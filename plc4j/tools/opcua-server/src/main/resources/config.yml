@@ -26,6 +26,10 @@ disableInsecureEndpoint: true
 # Every session authenticates with a username and password or with a user certificate that is trusted in
 # <dir>/user-pki. Set to false to accept anonymous sessions, which can read and write every tag below.
 disableAnonymousAccess: true
+# Address every endpoint (also the discovery endpoints and the one with security policy None) binds to. 0.0.0.0
+# listens on all interfaces; 127.0.0.1 accepts local clients only. The command line option --bind-address takes
+# precedence.
+bindAddress: "0.0.0.0"
 tcpPort: 12687
 devices:
 - name: "Simulated Device"

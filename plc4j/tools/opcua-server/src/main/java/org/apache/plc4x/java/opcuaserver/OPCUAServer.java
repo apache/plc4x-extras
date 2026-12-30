@@ -172,6 +172,10 @@ public class OPCUAServer {
         test.setRequired(false);
         options.addOption(test);
 
+        Option bindAddress = new Option("b", "bind-address", true, "Address the endpoints bind to, overrides bindAddress of the config file (default 0.0.0.0: all interfaces)");
+        bindAddress.setRequired(false);
+        options.addOption(bindAddress);
+
         CommandLineParser parser = new DefaultParser();
         HelpFormatter formatter = new HelpFormatter();
         cmd = null;
@@ -193,6 +197,10 @@ public class OPCUAServer {
         try {
             config = mapper.readValue(new File(configFile), Configuration.class);
             config.setConfigFile(configFile);
+            String bindAddressOption = cmd.getOptionValue("bind-address");
+            if (bindAddressOption != null && !bindAddressOption.isBlank()) {
+                config.setBindAddress(bindAddressOption);
+            }
             //Checking if the security directory has been configured.
             if (config.getDir() == null) {
                 throw new IOException("Please set the dir in the config file");
@@ -293,9 +301,29 @@ public class OPCUAServer {
                 StatusCodes.Bad_ConfigurationError,
                 "certificate is missing the application URI"));
 
-        Set<EndpointConfiguration> endpointConfigurations = new LinkedHashSet<>();
+        // Every endpoint binds to the same address: they share one port, and Milo accepts a channel or session for an
+        // endpoint on any socket it listens on (it matches the path of the endpoint URL, not the local address).
+        String bindAddress = config.getBindAddress();
+        InetAddress bindInetAddress = InetAddress.getByName(bindAddress);
+        // The hosts in the advertised endpoint URLs: with all interfaces the local host name and 127.0.0.1 (the local
+        // endpoints, also for the /plc4x/discovery path), otherwise only the bind address.
+        String hostname;
+        String localHostname;
+        if (bindInetAddress.isAnyLocalAddress()) {
+            hostname = InetAddress.getLocalHost().getHostName();
+            localHostname = "127.0.0.1";
+            logger.info("Endpoints bind to {}: all interfaces", bindAddress);
+        } else {
+            // IPv6 literals go into brackets, a zone id's % is escaped as in any URI.
+            hostname = bindAddress.contains(":") && !bindAddress.startsWith("[")
+                ? "[" + bindAddress.replace("%", "%25") + "]"
+                : bindAddress;
+            localHostname = hostname;
+            logger.info("Endpoints bind to {}", bindAddress);
+        }
+        Set<String> hostnames = new LinkedHashSet<>(List.of(hostname, localHostname));
 
-        String hostname = InetAddress.getLocalHost().getHostName();
+        Set<EndpointConfiguration> endpointConfigurations = new LinkedHashSet<>();
 
         // Never leave the token policies empty: Milo then adds the anonymous policy by itself.
         List<UserTokenPolicy> tokenPolicies = new ArrayList<>();
@@ -306,7 +334,7 @@ public class OPCUAServer {
         tokenPolicies.add(USER_TOKEN_POLICY_X509);
 
         EndpointConfiguration.Builder builder = EndpointConfiguration.newBuilder()
-            .setBindAddress("0.0.0.0")
+            .setBindAddress(bindAddress)
             .setHostname(hostname)
             .setPath("/plc4x")
             .setCertificate(certificate.getCertificate())
@@ -314,46 +342,38 @@ public class OPCUAServer {
             .setSecurityMode(MessageSecurityMode.None)
             .addTokenPolicies(tokenPolicies.toArray(new UserTokenPolicy[0]));
 
-        endpointConfigurations.add(
-            builder.copy()
-                .setSecurityPolicy(SecurityPolicy.Basic256Sha256)
-                .setSecurityMode(MessageSecurityMode.SignAndEncrypt)
-                .build()
-        );
-
-        endpointConfigurations.add(
-            builder.copy()
-                .setHostname("127.0.0.1")
-                .setSecurityPolicy(SecurityPolicy.Basic256Sha256)
-                .setSecurityMode(MessageSecurityMode.SignAndEncrypt)
-                .build()
-        );
+        for (String host : hostnames) {
+            endpointConfigurations.add(
+                builder.copy()
+                    .setHostname(host)
+                    .setSecurityPolicy(SecurityPolicy.Basic256Sha256)
+                    .setSecurityMode(MessageSecurityMode.SignAndEncrypt)
+                    .build()
+            );
+        }
 
         // Endpoints whose path ends in /discovery only serve the discovery services (GetEndpoints, FindServers):
         // Milo registers no session services for them, so they let clients find the secured endpoints without
         // offering a session over an unsecured channel.
-        EndpointConfiguration.Builder discoveryBuilder = builder.copy()
-            .setPath("/discovery")
-            .setSecurityPolicy(SecurityPolicy.None)
-            .setSecurityMode(MessageSecurityMode.None);
+        for (String host : hostnames) {
+            endpointConfigurations.add(
+                builder.copy()
+                    .setPath("/discovery")
+                    .setHostname(host)
+                    .setSecurityPolicy(SecurityPolicy.None)
+                    .setSecurityMode(MessageSecurityMode.None)
+                    .build()
+            );
+        }
 
-        endpointConfigurations.add(discoveryBuilder.build());
-
-        EndpointConfiguration.Builder discoveryLocalBuilder = builder.copy()
-            .setPath("/discovery")
-            .setHostname("127.0.0.1")
-            .setSecurityPolicy(SecurityPolicy.None)
-            .setSecurityMode(MessageSecurityMode.None);
-
-        endpointConfigurations.add(discoveryLocalBuilder.build());
-
-        EndpointConfiguration.Builder discoveryLocalPlc4xBuilder = builder.copy()
-            .setPath("/plc4x/discovery")
-            .setHostname("127.0.0.1")
-            .setSecurityPolicy(SecurityPolicy.None)
-            .setSecurityMode(MessageSecurityMode.None);
-
-        endpointConfigurations.add(discoveryLocalPlc4xBuilder.build());
+        endpointConfigurations.add(
+            builder.copy()
+                .setPath("/plc4x/discovery")
+                .setHostname(localHostname)
+                .setSecurityPolicy(SecurityPolicy.None)
+                .setSecurityMode(MessageSecurityMode.None)
+                .build()
+        );
 
         if (insecureEndpoint) {
             // The token policies of the unsecured endpoint name Basic256Sha256: clients encrypt the password and
@@ -370,8 +390,7 @@ public class OPCUAServer {
                 "x509_basic256sha256", UserTokenType.Certificate, null, null, SecurityPolicy.Basic256Sha256.getUri()));
 
             EndpointConfiguration.Builder noSecurityBuilder = EndpointConfiguration.newBuilder()
-                .setBindAddress("0.0.0.0")
-                .setHostname(hostname)
+                .setBindAddress(bindAddress)
                 .setPath("/plc4x")
                 .setCertificate(certificate.getCertificate())
                 .setBindPort(config.getTcpPort())
@@ -379,8 +398,9 @@ public class OPCUAServer {
                 .setSecurityMode(MessageSecurityMode.None)
                 .setTransportProfile(TransportProfile.TCP_UASC_UABINARY)
                 .addTokenPolicies(noSecurityTokenPolicies.toArray(new UserTokenPolicy[0]));
-            endpointConfigurations.add(noSecurityBuilder.build());
-            endpointConfigurations.add(noSecurityBuilder.copy().setHostname("127.0.0.1").build());
+            for (String host : hostnames) {
+                endpointConfigurations.add(noSecurityBuilder.copy().setHostname(host).build());
+            }
         }
 
         DefaultCertificateManager certificateManager = new DefaultCertificateManager(

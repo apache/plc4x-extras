@@ -4,6 +4,15 @@
 
 New Features
 ------------
+- OPC UA Server: The new configuration option 'bindAddress' (or
+  the command line option --bind-address, which takes
+  precedence) sets the address every endpoint binds to, the
+  discovery endpoints and the endpoint with security policy None
+  included. The default 0.0.0.0 keeps listening on all
+  interfaces; '127.0.0.1' accepts local clients only. With an
+  address other than 0.0.0.0 (or ::) the advertised endpoint
+  URLs name that address instead of the host name and
+  127.0.0.1.
 
 Incompatible changes
 --------------------

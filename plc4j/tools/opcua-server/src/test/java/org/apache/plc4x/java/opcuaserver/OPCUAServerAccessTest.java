@@ -24,10 +24,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.math.BigInteger;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -36,12 +43,17 @@ import java.security.cert.X509CRL;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 import org.apache.commons.io.FileUtils;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -76,6 +88,7 @@ import org.eclipse.milo.opcua.stack.core.types.structured.ReadResponse;
 import org.eclipse.milo.opcua.stack.core.types.structured.ReadValueId;
 import org.eclipse.milo.opcua.stack.core.types.structured.UserTokenPolicy;
 import org.eclipse.milo.opcua.stack.core.util.SelfSignedCertificateBuilder;
+import org.eclipse.milo.opcua.stack.server.EndpointConfiguration;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
@@ -326,6 +339,115 @@ public class OPCUAServerAccessTest {
         }
     }
 
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class DefaultBindAddress {
+
+        private RunningServer server;
+
+        @BeforeAll
+        void startServer() throws Exception {
+            server = RunningServer.start("default-bind", null, null);
+        }
+
+        @AfterAll
+        void stopServer() throws Exception {
+            server.stop();
+        }
+
+        @Test
+        void bindsAllEndpointsToAllInterfaces() {
+            assertEquals(Set.of("0.0.0.0"), server.bindAddresses());
+        }
+
+        @Test
+        void acceptsConnectionsOnOtherLocalAddresses() throws Exception {
+            Optional<InetAddress> other = RunningServer.otherLocalAddress();
+            assumeTrue(other.isPresent(), "no local address other than 127.0.0.1");
+            assertTrue(server.acceptsConnectionsOn(other.get()), "not reachable on " + other.get());
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class BoundToLoopback {
+
+        private RunningServer server;
+
+        @BeforeAll
+        void startServer() throws Exception {
+            // Endpoint without security and anonymous access enabled: they too must only be reachable on 127.0.0.1.
+            server = RunningServer.start("loopback", false, false, "127.0.0.1");
+        }
+
+        @AfterAll
+        void stopServer() throws Exception {
+            server.stop();
+        }
+
+        @Test
+        void bindsAllEndpointsToTheBindAddress() {
+            assertEquals(Set.of("127.0.0.1"), server.bindAddresses());
+        }
+
+        @Test
+        void refusesConnectionsOnOtherLocalAddresses() throws Exception {
+            Optional<InetAddress> other = RunningServer.otherLocalAddress();
+            assumeTrue(other.isPresent(), "no local address other than 127.0.0.1");
+            assertFalse(server.acceptsConnectionsOn(other.get()), "reachable on " + other.get());
+        }
+
+        @Test
+        void advertisesOnlyTheBindAddress() {
+            // The configured endpoints, not GetEndpoints: Milo answers it with the endpoints of the requested host.
+            Set<String> hosts = server.server.getServer().getConfig().getEndpoints().stream()
+                .map(endpoint -> URI.create(endpoint.getEndpointUrl()).getHost())
+                .collect(Collectors.toSet());
+            assertEquals(Set.of("127.0.0.1"), hosts);
+        }
+
+        @Test
+        void acceptsSessionsOnTheBindAddress() throws Exception {
+            assertReadsServerState(server.securedEndpoint(), new UsernameProvider("admin", "password"));
+            assertReadsServerState(server.noSecurityEndpoint(), new AnonymousProvider());
+        }
+    }
+
+    @Nested
+    @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+    class BindAddressFromCommandLine {
+
+        private RunningServer server;
+
+        @BeforeAll
+        void startServer() throws Exception {
+            // The command line takes precedence over the configuration file.
+            server = RunningServer.start("command-line-bind", null, null, "0.0.0.0", "--bind-address", "127.0.0.1");
+        }
+
+        @AfterAll
+        void stopServer() throws Exception {
+            server.stop();
+        }
+
+        @Test
+        void bindsAllEndpointsToTheBindAddressOfTheCommandLine() {
+            assertEquals(Set.of("127.0.0.1"), server.bindAddresses());
+        }
+
+        @Test
+        void refusesConnectionsOnOtherLocalAddresses() throws Exception {
+            Optional<InetAddress> other = RunningServer.otherLocalAddress();
+            assumeTrue(other.isPresent(), "no local address other than 127.0.0.1");
+            assertFalse(server.acceptsConnectionsOn(other.get()), "reachable on " + other.get());
+        }
+
+        @Test
+        void acceptsSessionsOnTheBindAddress() throws Exception {
+            assertReadsServerState(server.securedEndpoint(), new UsernameProvider("admin", "password"));
+        }
+    }
+
     private static void assertReadsServerState(EndpointDescription endpoint, IdentityProvider identity) throws Exception {
         OpcUaClient client = client(endpoint, identity);
         try {
@@ -409,6 +531,15 @@ public class OPCUAServerAccessTest {
         }
 
         static RunningServer start(String name, Boolean disableInsecureEndpoint, Boolean disableAnonymousAccess) throws Exception {
+            return start(name, disableInsecureEndpoint, disableAnonymousAccess, null);
+        }
+
+        /**
+         * Starts a server; bindAddress goes into the configuration file when given, extraArgs are added to the
+         * command line.
+         */
+        static RunningServer start(String name, Boolean disableInsecureEndpoint, Boolean disableAnonymousAccess,
+                                   String bindAddress, String... extraArgs) throws Exception {
             Path dir = Path.of("target", "opcua-server-access-test", name).toAbsolutePath();
             FileUtils.deleteDirectory(dir.toFile());
             writeCertificate(dir.resolve("pki/trusted/certs/test-client.der"), clientCertificate);
@@ -432,17 +563,32 @@ public class OPCUAServerAccessTest {
             if (disableAnonymousAccess != null) {
                 config.append("disableAnonymousAccess: ").append(disableAnonymousAccess).append('\n');
             }
+            if (bindAddress != null) {
+                config.append("bindAddress: \"").append(bindAddress).append("\"\n");
+            }
             config.append("devices: []\n");
             Path configFile = dir.resolve("config.yml");
             Files.writeString(configFile, config.toString());
 
-            OPCUAServer server = new OPCUAServer(new String[]{"-c", configFile.toString(), "-i", "-t"});
+            List<String> args = new ArrayList<>(List.of("-c", configFile.toString(), "-i", "-t"));
+            args.addAll(List.of(extraArgs));
+            OPCUAServer server = new OPCUAServer(args.toArray(new String[0]));
             server.startup().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             return new RunningServer(server, dir, port);
         }
 
         void stop() throws Exception {
             server.shutdown().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+
+        Set<String> bindAddresses() {
+            return server.getServer().getConfig().getEndpoints().stream()
+                .map(EndpointConfiguration::getBindAddress)
+                .collect(Collectors.toSet());
+        }
+
+        boolean acceptsConnectionsOn(InetAddress address) {
+            return connects(address, port);
         }
 
         List<EndpointDescription> discoverEndpoints() throws Exception {
@@ -469,6 +615,43 @@ public class OPCUAServerAccessTest {
         private static void writeCertificate(Path file, X509Certificate certificate) throws Exception {
             Files.createDirectories(file.getParent());
             Files.write(file, certificate.getEncoded());
+        }
+
+        /**
+         * A local address other than 127.0.0.1 on which a socket bound to all interfaces accepts connections:
+         * 127.0.0.2 (on Linux the whole 127/8 network is local) or an IPv4 address of another interface. Empty when
+         * there is none, so that a test that needs one is skipped.
+         */
+        static Optional<InetAddress> otherLocalAddress() throws IOException {
+            List<InetAddress> candidates = new ArrayList<>();
+            candidates.add(InetAddress.getByName("127.0.0.2"));
+            for (NetworkInterface networkInterface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!networkInterface.isUp() || networkInterface.isLoopback()) {
+                    continue;
+                }
+                for (InetAddress address : Collections.list(networkInterface.getInetAddresses())) {
+                    if (address instanceof Inet4Address && !address.isLinkLocalAddress()) {
+                        candidates.add(address);
+                    }
+                }
+            }
+            try (ServerSocket allInterfaces = new ServerSocket(0)) {
+                for (InetAddress candidate : candidates) {
+                    if (connects(candidate, allInterfaces.getLocalPort())) {
+                        return Optional.of(candidate);
+                    }
+                }
+            }
+            return Optional.empty();
+        }
+
+        private static boolean connects(InetAddress address, int port) {
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(address, port), 2000);
+                return true;
+            } catch (IOException e) {
+                return false;
+            }
         }
 
         private static int freePort() throws IOException {

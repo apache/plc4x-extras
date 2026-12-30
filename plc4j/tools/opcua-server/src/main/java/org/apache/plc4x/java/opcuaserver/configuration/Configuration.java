@@ -25,6 +25,9 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 
 public class Configuration {
 
+    /** Binds the endpoints to all interfaces. */
+    public static final String DEFAULT_BIND_ADDRESS = "0.0.0.0";
+
     @JsonIgnore
     private String configFile;
 
@@ -57,6 +60,13 @@ public class Configuration {
     @JsonProperty
     private final Integer tcpPort = 12686;
 
+    /**
+     * The address every endpoint binds to: an address of one interface (127.0.0.1 for local clients only), or
+     * 0.0.0.0 (the default) for all interfaces.
+     */
+    @JsonProperty
+    private String bindAddress;
+
     public Configuration() {
     }
 
@@ -84,6 +94,14 @@ public class Configuration {
 
     public Integer getTcpPort() {
         return tcpPort;
+    }
+
+    public String getBindAddress() {
+        return bindAddress == null || bindAddress.isBlank() ? DEFAULT_BIND_ADDRESS : bindAddress.trim();
+    }
+
+    public void setBindAddress(String value) {
+        bindAddress = value;
     }
 
     public List<DeviceConfiguration> getDevices() {
