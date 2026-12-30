@@ -18,6 +18,8 @@
  */
 package org.apache.plc4x.java.opcuaserver.configuration;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 
 import org.apache.commons.codec.digest.DigestUtils;
@@ -62,11 +64,15 @@ public class User {
         this.security = security;
     }
 
-    public boolean checkPassword(String password) {        
-        if (this.password.equals((DigestUtils.sha256Hex(Base64.getEncoder().encodeToString(this.salt) + ":" + password)))) {
-            return true;
+    public boolean checkPassword(String password) {
+        if (this.password == null || this.salt == null || password == null) {
+            return false;
         }
-        return false;
+        String hash = DigestUtils.sha256Hex(Base64.getEncoder().encodeToString(this.salt) + ":" + password);
+        // Compare in constant time, so the response time does not tell how much of the hash matched.
+        return MessageDigest.isEqual(
+            this.password.getBytes(StandardCharsets.US_ASCII),
+            hash.getBytes(StandardCharsets.US_ASCII));
     }
 
     public String getUsername() {

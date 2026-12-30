@@ -20,7 +20,12 @@
 version: 0.8
 #dir: "./security"
 name: Plc4x.OPC.UA.Server
+# Only signed and encrypted endpoints accept sessions. Set to false to also offer an endpoint with security
+# policy None (its messages are neither signed nor encrypted).
 disableInsecureEndpoint: true
+# Every session authenticates with a username and password or with a user certificate that is trusted in
+# <dir>/user-pki. Set to false to accept anonymous sessions, which can read and write every tag below.
+disableAnonymousAccess: true
 tcpPort: 12687
 devices:
 - name: "Simulated Device"

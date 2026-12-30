@@ -20,7 +20,9 @@
 version: 0.8
 dir: "target/test-tmp/"
 name: Plc4x.OPC.UA.Server
-disableInsecureEndpoint: true
+# OpcuaPlcDriverTest connects anonymously over an unsecured channel, which has to be enabled explicitly.
+disableInsecureEndpoint: false
+disableAnonymousAccess: false
 tcpPort: 12673
 devices:
 - name: "Simulated Device"

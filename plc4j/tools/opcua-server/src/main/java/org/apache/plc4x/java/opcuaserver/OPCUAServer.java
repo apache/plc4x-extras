@@ -22,8 +22,10 @@ import java.io.*;
 import java.net.InetAddress;
 import java.security.*;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
@@ -36,11 +38,12 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
 import org.apache.plc4x.java.opcuaserver.context.CertificateKeyPair;
 import org.apache.plc4x.java.opcuaserver.context.CertificateGenerator;
+import org.apache.plc4x.java.opcuaserver.context.EncryptedUsernameIdentityValidator;
+import org.apache.plc4x.java.opcuaserver.context.UserCertificateValidator;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer;
 import org.eclipse.milo.opcua.sdk.server.api.config.OpcUaServerConfig;
 import org.eclipse.milo.opcua.sdk.server.identity.CompositeValidator;
-import org.eclipse.milo.opcua.sdk.server.identity.UsernameIdentityValidator;
 import org.eclipse.milo.opcua.sdk.server.identity.X509IdentityValidator;
 import org.eclipse.milo.opcua.stack.core.StatusCodes;
 import org.eclipse.milo.opcua.stack.core.UaRuntimeException;
@@ -51,7 +54,9 @@ import org.eclipse.milo.opcua.stack.core.transport.TransportProfile;
 import org.eclipse.milo.opcua.stack.core.types.builtin.DateTime;
 import org.eclipse.milo.opcua.stack.core.types.builtin.LocalizedText;
 import org.eclipse.milo.opcua.stack.core.types.enumerated.MessageSecurityMode;
+import org.eclipse.milo.opcua.stack.core.types.enumerated.UserTokenType;
 import org.eclipse.milo.opcua.stack.core.types.structured.BuildInfo;
+import org.eclipse.milo.opcua.stack.core.types.structured.UserTokenPolicy;
 import org.eclipse.milo.opcua.stack.core.util.CertificateUtil;
 import org.eclipse.milo.opcua.stack.server.EndpointConfiguration;
 import org.eclipse.milo.opcua.stack.server.security.DefaultServerCertificateValidator;
@@ -209,6 +214,8 @@ public class OPCUAServer {
 
     private final OpcUaServer server;
     private final Plc4xNamespace plc4xNamespace;
+    private final DefaultTrustListManager trustListManager;
+    private final DefaultTrustListManager userTrustListManager;
     private final String certificateFileName = "plc4x-opcuaserver.pfx";
 
     public OPCUAServer(String[] args) throws Exception {
@@ -223,13 +230,28 @@ public class OPCUAServer {
         logger.info("Security Directory is: {}", securityTempDir.getAbsolutePath()); //
 
         File pkiDir = FileSystems.getDefault().getPath(config.getDir()).resolve("pki").toFile();
-        DefaultTrustListManager trustListManager = new DefaultTrustListManager(pkiDir);
+        trustListManager = new DefaultTrustListManager(pkiDir);
         logger.info("Certificate directory is: {}, Please move certificates from the reject dir to the trusted directory to allow encrypted access", pkiDir.getAbsolutePath());
 
         DefaultServerCertificateValidator certificateValidator =  new DefaultServerCertificateValidator(trustListManager);
 
-        UsernameIdentityValidator identityValidator = new UsernameIdentityValidator(
-            true,
+        // Certificates of X.509 user identity tokens are checked against their own trust list: trusting a client
+        // application does not make its certificate a user login, and the other way round.
+        File userPkiDir = FileSystems.getDefault().getPath(config.getDir()).resolve("user-pki").toFile();
+        userTrustListManager = new DefaultTrustListManager(userPkiDir);
+        logger.info("User certificate directory is: {}, place the certificates of users allowed to log in with an X.509 certificate (or the CA certificate that issued them) in its trusted/certs directory", userPkiDir.getAbsolutePath());
+
+        boolean insecureEndpoint = !config.getDisableInsecureEndpoint();
+        boolean anonymousAccess = !config.getDisableAnonymousAccess();
+        if (insecureEndpoint) {
+            logger.warn("disableInsecureEndpoint is false: the server offers an endpoint with security policy None, its messages are neither signed nor encrypted");
+        }
+        if (anonymousAccess) {
+            logger.warn("disableAnonymousAccess is false: clients can open sessions without credentials and read and write every configured tag");
+        }
+
+        EncryptedUsernameIdentityValidator identityValidator = new EncryptedUsernameIdentityValidator(
+            anonymousAccess,
             authChallenge -> {
                 boolean check = passwordConfig.checkPassword(authChallenge.getUsername(), authChallenge.getPassword());
                 if (!check) {
@@ -243,7 +265,7 @@ public class OPCUAServer {
 
         File serverKeyStore = securityTempDir.toPath().resolve(certificateFileName).toFile();
 
-        X509IdentityValidator x509IdentityValidator = new X509IdentityValidator(c -> true);
+        X509IdentityValidator x509IdentityValidator = new X509IdentityValidator(new UserCertificateValidator(userTrustListManager));
 
         CertificateKeyPair certificate = null;
         if (!serverKeyStore.exists()) {
@@ -275,6 +297,14 @@ public class OPCUAServer {
 
         String hostname = InetAddress.getLocalHost().getHostName();
 
+        // Never leave the token policies empty: Milo then adds the anonymous policy by itself.
+        List<UserTokenPolicy> tokenPolicies = new ArrayList<>();
+        if (anonymousAccess) {
+            tokenPolicies.add(USER_TOKEN_POLICY_ANONYMOUS);
+        }
+        tokenPolicies.add(USER_TOKEN_POLICY_USERNAME);
+        tokenPolicies.add(USER_TOKEN_POLICY_X509);
+
         EndpointConfiguration.Builder builder = EndpointConfiguration.newBuilder()
             .setBindAddress("0.0.0.0")
             .setHostname(hostname)
@@ -282,10 +312,7 @@ public class OPCUAServer {
             .setCertificate(certificate.getCertificate())
             .setBindPort(config.getTcpPort())
             .setSecurityMode(MessageSecurityMode.None)
-            .addTokenPolicies(
-                USER_TOKEN_POLICY_ANONYMOUS,
-                USER_TOKEN_POLICY_USERNAME,
-                USER_TOKEN_POLICY_X509);
+            .addTokenPolicies(tokenPolicies.toArray(new UserTokenPolicy[0]));
 
         endpointConfigurations.add(
             builder.copy()
@@ -302,6 +329,9 @@ public class OPCUAServer {
                 .build()
         );
 
+        // Endpoints whose path ends in /discovery only serve the discovery services (GetEndpoints, FindServers):
+        // Milo registers no session services for them, so they let clients find the secured endpoints without
+        // offering a session over an unsecured channel.
         EndpointConfiguration.Builder discoveryBuilder = builder.copy()
             .setPath("/discovery")
             .setSecurityPolicy(SecurityPolicy.None)
@@ -325,20 +355,33 @@ public class OPCUAServer {
 
         endpointConfigurations.add(discoveryLocalPlc4xBuilder.build());
 
-        if (!config.getDisableInsecureEndpoint()) {
-            EndpointConfiguration.Builder noSecurityBuilder = builder.copy()
-                .setSecurityPolicy(SecurityPolicy.None)
-                .setTransportProfile(TransportProfile.TCP_UASC_UABINARY);
-            endpointConfigurations.add(noSecurityBuilder.build());
-        }
+        if (insecureEndpoint) {
+            // The token policies of the unsecured endpoint name Basic256Sha256: clients encrypt the password and
+            // sign the user certificate token with it, and Milo checks the signature with that algorithm (without a
+            // security policy on the token policy it would use the channel's None and skip the check). Milo does
+            // not enforce the password encryption: EncryptedUsernameIdentityValidator refuses clear-text passwords.
+            List<UserTokenPolicy> noSecurityTokenPolicies = new ArrayList<>();
+            if (anonymousAccess) {
+                noSecurityTokenPolicies.add(USER_TOKEN_POLICY_ANONYMOUS);
+            }
+            noSecurityTokenPolicies.add(new UserTokenPolicy(
+                "username_basic256sha256", UserTokenType.UserName, null, null, SecurityPolicy.Basic256Sha256.getUri()));
+            noSecurityTokenPolicies.add(new UserTokenPolicy(
+                "x509_basic256sha256", UserTokenType.Certificate, null, null, SecurityPolicy.Basic256Sha256.getUri()));
 
-        //Always add an unsecured endpoint to localhost, this is a work around for Milo throwing an exception if it isn't here.
-        EndpointConfiguration.Builder noSecurityBuilder = builder.copy()
-            .setSecurityPolicy(SecurityPolicy.None)
-            .setHostname("127.0.0.1")
-            .setTransportProfile(TransportProfile.TCP_UASC_UABINARY)
-            .setSecurityMode(MessageSecurityMode.None);
-        endpointConfigurations.add(noSecurityBuilder.build());
+            EndpointConfiguration.Builder noSecurityBuilder = EndpointConfiguration.newBuilder()
+                .setBindAddress("0.0.0.0")
+                .setHostname(hostname)
+                .setPath("/plc4x")
+                .setCertificate(certificate.getCertificate())
+                .setBindPort(config.getTcpPort())
+                .setSecurityPolicy(SecurityPolicy.None)
+                .setSecurityMode(MessageSecurityMode.None)
+                .setTransportProfile(TransportProfile.TCP_UASC_UABINARY)
+                .addTokenPolicies(noSecurityTokenPolicies.toArray(new UserTokenPolicy[0]));
+            endpointConfigurations.add(noSecurityBuilder.build());
+            endpointConfigurations.add(noSecurityBuilder.copy().setHostname("127.0.0.1").build());
+        }
 
         DefaultCertificateManager certificateManager = new DefaultCertificateManager(
             certificate.getKeyPair(),
@@ -381,7 +424,18 @@ public class OPCUAServer {
 
     public CompletableFuture<OpcUaServer> shutdown() {
         plc4xNamespace.shutdown();
-        return server.shutdown();
+        return server.shutdown().whenComplete((s, e) -> {
+            closeQuietly(trustListManager);
+            closeQuietly(userTrustListManager);
+        });
+    }
+
+    private void closeQuietly(DefaultTrustListManager manager) {
+        try {
+            manager.close();
+        } catch (IOException e) {
+            logger.debug("Unable to close the trust list manager of {}", manager.getBaseDir(), e);
+        }
     }
 
 }

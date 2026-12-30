@@ -37,8 +37,19 @@ public class Configuration {
     @JsonProperty
     private String name;
 
+    /**
+     * When true (the default) the server offers only signed and encrypted endpoints for sessions. When false it
+     * also offers an endpoint with security policy None.
+     */
     @JsonProperty
     private final Boolean disableInsecureEndpoint = true;
+
+    /**
+     * When true (the default) every session has to authenticate with a username and password or a trusted user
+     * certificate. When false anonymous sessions are accepted, with the same read and write access.
+     */
+    @JsonProperty
+    private final Boolean disableAnonymousAccess = true;
 
     @JsonProperty
     private List<DeviceConfiguration> devices;
@@ -58,7 +69,13 @@ public class Configuration {
     }
 
     public boolean getDisableInsecureEndpoint() {
-        return disableInsecureEndpoint;
+        // Anything but an explicit false keeps the insecure endpoint off.
+        return !Boolean.FALSE.equals(disableInsecureEndpoint);
+    }
+
+    public boolean getDisableAnonymousAccess() {
+        // Anything but an explicit false keeps anonymous access off.
+        return !Boolean.FALSE.equals(disableAnonymousAccess);
     }
 
     public String getDir() {

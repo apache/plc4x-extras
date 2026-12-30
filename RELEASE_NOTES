@@ -7,9 +7,39 @@ New Features
 
 Incompatible changes
 --------------------
+- OPC UA Server: Sessions are only accepted on the signed and
+  encrypted (Basic256Sha256) endpoints by default. The endpoint
+  with security policy None on 127.0.0.1, which was always
+  offered, is gone; an endpoint with security policy None now
+  exists only with 'disableInsecureEndpoint: false'. Over it,
+  passwords sent in clear text are refused (they have to be
+  encrypted with Basic256Sha256, as its token policy says) and
+  user certificate tokens have to be signed with Basic256Sha256.
+  The /discovery endpoints still
+  answer GetEndpoints and FindServers without security, but do
+  not accept sessions.
+- OPC UA Server: Anonymous sessions are refused by default. The
+  new configuration option 'disableAnonymousAccess: false'
+  allows them again (anonymous clients can read and write every
+  configured tag).
+- OPC UA Server: A user certificate (X.509 identity token) is
+  only accepted when it, or the CA that issued it, is in the
+  trusted list of the new directory {dir}/user-pki
+  (trusted/certs; intermediate CAs in issuers/certs; CRLs in
+  trusted/crl and issuers/crl), every certificate of its path is
+  inside its validity period, none is revoked by a CRL there,
+  and its KeyUsage, if present, allows digitalSignature. A CA in
+  issuers/certs alone does not make its certificates trusted.
+  Rejected user certificates are copied to
+  {dir}/user-pki/rejected. Before, every user certificate was
+  accepted.
+  Setups whose clients connect without security, anonymously or
+  with a user certificate have to configure the matching option
+  or trust the user certificates.
 
 Bug Fixes
 ---------
+- OPC UA Server: Passwords are compared in constant time.
 
 ==============================================================
 (Unreleased) Apache PLC4X Extras 1.0.0
